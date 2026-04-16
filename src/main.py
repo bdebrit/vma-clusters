@@ -15,12 +15,12 @@ if __name__ == "__main__":
     fs = 48000
     room_dims = [12, 10, 4.0]
 
-    SUBARRAY_RADIUS_M = 0.25
+    SUBARRAY_RADIUS_M = 0.1
     CLUSTER_COUNTS = [1, 2, 3, 4]
-    CLUSTER_SPACING_LIST_M = [0.25, 0.5]
-    CENTROID_X_OFFSETS_M = [-0.5, 0.0, 0.5]
-    CENTROID_Y_OFFSETS_M = [-0.5, 0.0, 0.5]
-    METHODS = ["mvdr", "delay_sum_time", "delay_sum_freq"]
+    CLUSTER_SPACING_LIST_M = [0.5, 1, 1.5, 2, 2.5, 3, 3.5,  4]
+    CENTROID_X_OFFSETS_M = [-2, -1, 0, 1, 2]
+    CENTROID_Y_OFFSETS_M = [-2, -1, 0, 1, 2]
+    METHODS = ["delay_sum_time"]
 
     USE_REFLECTIONS = True
     ABSORPTION = 0.3
