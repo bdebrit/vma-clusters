@@ -182,7 +182,7 @@ class VirtualMicSimulation:
     def get_room_style_positions(self, room_dims):
         L, W, H = room_dims
         height_ref = 1.5
-        height_array = H - 0.75
+        height_array = H - 1.25
 
         y_left = W / 4
         y_right = 3 * W / 4

@@ -4,6 +4,8 @@ from cluster_phase_a_plane_sweep import (
     generate_centroid_plane_offsets,
     generate_cluster_layout_centres,
     get_layout_variants_for_cluster_count,
+    get_rotation_angles_deg,
+    rotate_points_about_nominal_centre,
     run_cluster_plane_phase_a_optional,
     stack_cluster_mic_positions,
 )
@@ -13,13 +15,15 @@ import matplotlib.pyplot as plt
 
 if __name__ == "__main__":
     fs = 48000
-    room_dims = [12, 10, 4.0]
+    room_dims = [14, 12, 5]
 
     SUBARRAY_RADIUS_M = 0.1
     CLUSTER_COUNTS = [1, 2, 3, 4]
-    CLUSTER_SPACING_LIST_M = [0.5, 1, 1.5, 2, 2.5, 3, 3.5,  4]
+    CLUSTER_SPACING_LIST_M = [0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4]
     CENTROID_X_OFFSETS_M = [-2, -1, 0, 1, 2]
     CENTROID_Y_OFFSETS_M = [-2, -1, 0, 1, 2]
+    CENTROID_Z_OFFSETS_M = [1, 0, 1]
+    CLUSTER_LAYOUT_ROTATION_COUNT = 3
     METHODS = ["delay_sum_time"]
 
     USE_REFLECTIONS = True
@@ -41,10 +45,10 @@ if __name__ == "__main__":
         "fmin_hz": 20.0,
         "fmax_hz": 20000.0,
         "max_lag_s": 0.02,
-        "enable_lag_alignment": True,
-        "enable_gain_fit": True,
+        "enable_lag_alignment": False,
+        "enable_gain_fit": False,
         "enable_crop_window": True,
-        "remove_linear_phase": True,
+        "remove_linear_phase": False,
     }
 
     signal = generate_test_signal(
@@ -69,17 +73,25 @@ if __name__ == "__main__":
             room_positions["mic_array_centre"],
             [0.0],
             [0.0],
+            [0.0],
         )
+        example_angles = get_rotation_angles_deg(CLUSTER_LAYOUT_ROTATION_COUNT)
         for cluster_count in CLUSTER_COUNTS:
             centroid = example_centroids[0]
             layout_variant = get_layout_variants_for_cluster_count(cluster_count)[0]
             spacing = 0.0 if cluster_count == 1 else 0.5
+            angle_deg = example_angles[0]
 
-            centres = generate_cluster_layout_centres(
+            base_centres = generate_cluster_layout_centres(
                 centroid=centroid,
                 num_centres=cluster_count,
                 spacing_m=spacing,
                 layout_variant=layout_variant,
+            )
+            centres = rotate_points_about_nominal_centre(
+                base_centres,
+                nominal_centre=room_positions["mic_array_centre"],
+                angle_deg=angle_deg,
             )
             subarrays = build_cluster_tetrahedral_positions(vms, centres, SUBARRAY_RADIUS_M)
             all_mics = stack_cluster_mic_positions(subarrays)
@@ -89,7 +101,10 @@ if __name__ == "__main__":
                 eval_positions=eval_positions,
                 mic_positions=all_mics,
                 room_dims=room_dims,
-                title=f"Example Layout | {cluster_count} x Regular Tetrahedral | {layout_variant} | spacing={spacing} m",
+                title=(
+                    f"Example Layout | {cluster_count} x Regular Tetrahedral | "
+                    f"{layout_variant} | spacing={spacing} m | rotation={angle_deg:.1f} deg"
+                ),
             )
 
     per_position_df, ranking_df = run_cluster_plane_phase_a_optional(
@@ -103,6 +118,8 @@ if __name__ == "__main__":
         cluster_spacing_list=CLUSTER_SPACING_LIST_M,
         centroid_x_offsets_m=CENTROID_X_OFFSETS_M,
         centroid_y_offsets_m=CENTROID_Y_OFFSETS_M,
+        centroid_z_offsets_m=CENTROID_Z_OFFSETS_M,
+        cluster_layout_rotation_count=CLUSTER_LAYOUT_ROTATION_COUNT,
         method_list=METHODS,
         fusion_mode=FUSION_MODE,
         use_reflections=USE_REFLECTIONS,
@@ -114,10 +131,10 @@ if __name__ == "__main__":
         out_dir="test_files/csv/cluster_plane_phase_a",
     )
 
-    print("\\nTop 10 cluster-plane Phase A results:")
+    print("\nTop 10 cluster-plane Phase A results:")
     print(ranking_df.head(10))
 
-    print("\\nBest result by method:")
+    print("\nBest result by method:")
     print(
         ranking_df.sort_values("combined_score")
         .groupby("method", dropna=False)
@@ -129,6 +146,8 @@ if __name__ == "__main__":
             "cluster_spacing_m",
             "cluster_centroid_x_offset_m",
             "cluster_centroid_y_offset_m",
+            "cluster_centroid_z_offset_m",
+            "cluster_layout_rotation_deg",
             "snr_db",
             "freq_error_db",
             "phase_error_rad",

@@ -20,12 +20,14 @@ def generate_centroid_plane_offsets(
     nominal_centre,
     x_offsets_m: Sequence[float],
     y_offsets_m: Sequence[float],
+    z_offsets_m: Sequence[float] = (0.0,),
 ) -> np.ndarray:
     c = np.asarray(nominal_centre, dtype=float).reshape(3,)
     centroids = []
     for dx in x_offsets_m:
         for dy in y_offsets_m:
-            centroids.append([c[0] + float(dx), c[1] + float(dy), c[2]])
+            for dz in z_offsets_m:
+                centroids.append([c[0] + float(dx), c[1] + float(dy), c[2] + float(dz)])
     return np.asarray(centroids, dtype=float)
 
 
@@ -84,6 +86,32 @@ def generate_cluster_layout_centres(
     return c + offsets
 
 
+def get_rotation_angles_deg(rotation_count: int) -> List[float]:
+    rotation_count = int(rotation_count)
+    if rotation_count < 1:
+        raise ValueError("rotation_count must be >= 1")
+    return np.linspace(0.0, 360.0, rotation_count, endpoint=False).tolist()
+
+
+def rotate_points_about_nominal_centre(points_xyz, nominal_centre, angle_deg: float) -> np.ndarray:
+    pts = np.asarray(points_xyz, dtype=float)
+    c = np.asarray(nominal_centre, dtype=float).reshape(1, 3)
+
+    theta = np.deg2rad(float(angle_deg))
+    rot = np.array(
+        [
+            [np.cos(theta), -np.sin(theta), 0.0],
+            [np.sin(theta),  np.cos(theta), 0.0],
+            [0.0,            0.0,           1.0],
+        ],
+        dtype=float,
+    )
+
+    shifted = pts - c
+    rotated = shifted @ rot.T
+    return rotated + c
+
+
 def build_cluster_tetrahedral_positions(vms, centres: np.ndarray, subarray_radius_m: float):
     subarrays = []
     for centre in centres:
@@ -116,6 +144,8 @@ def _checkpoint_ok(
     cluster_spacing_list: Sequence[float],
     centroid_x_offsets_m: Sequence[float],
     centroid_y_offsets_m: Sequence[float],
+    centroid_z_offsets_m: Sequence[float],
+    cluster_layout_rotation_count: int,
 ) -> bool:
     meta = checkpoint.get("cluster_plane_phase_a", {})
     return (
@@ -124,6 +154,8 @@ def _checkpoint_ok(
         and tuple(meta.get("cluster_spacing_list", [])) == tuple(cluster_spacing_list)
         and tuple(meta.get("centroid_x_offsets_m", [])) == tuple(centroid_x_offsets_m)
         and tuple(meta.get("centroid_y_offsets_m", [])) == tuple(centroid_y_offsets_m)
+        and tuple(meta.get("centroid_z_offsets_m", [])) == tuple(centroid_z_offsets_m)
+        and int(meta.get("cluster_layout_rotation_count", -1)) == int(cluster_layout_rotation_count)
         and float(meta.get("subarray_radius_m", -1.0)) == float(subarray_radius_m)
         and tuple(meta.get("metric_kwargs_signature", ())) == _metric_kwargs_signature(metric_kwargs)
     )
@@ -201,6 +233,8 @@ def summarize_cluster_plane_phase_a(
             "cluster_spacing_m": data["cluster_spacing_m"],
             "cluster_centroid_x_offset_m": data["cluster_centroid_x_offset_m"],
             "cluster_centroid_y_offset_m": data["cluster_centroid_y_offset_m"],
+            "cluster_centroid_z_offset_m": data["cluster_centroid_z_offset_m"],
+            "cluster_layout_rotation_deg": data["cluster_layout_rotation_deg"],
             "fusion_mode": data["fusion_mode"],
             "snr_db": round(float(analysis["snr_db"]), 4),
             "freq_error_db": round(float(analysis["freq_error_db"]), 4),
@@ -229,6 +263,8 @@ def summarize_cluster_plane_phase_a(
         "cluster_spacing_m",
         "cluster_centroid_x_offset_m",
         "cluster_centroid_y_offset_m",
+        "cluster_centroid_z_offset_m",
+        "cluster_layout_rotation_deg",
         "fusion_mode",
     ]
     ranking_df = (
@@ -269,6 +305,8 @@ def run_cluster_plane_phase_a_optional(
     cluster_spacing_list=(0.25, 0.5),
     centroid_x_offsets_m=(-0.5, 0.0, 0.5),
     centroid_y_offsets_m=(-0.5, 0.0, 0.5),
+    centroid_z_offsets_m=(0.0,),
+    cluster_layout_rotation_count=1,
     method_list=("mvdr", "delay_sum_time", "delay_sum_freq"),
     fusion_mode="mean",
     use_reflections=True,
@@ -285,6 +323,8 @@ def run_cluster_plane_phase_a_optional(
     cluster_spacing_list = list(cluster_spacing_list)
     centroid_x_offsets_m = list(centroid_x_offsets_m)
     centroid_y_offsets_m = list(centroid_y_offsets_m)
+    centroid_z_offsets_m = list(centroid_z_offsets_m)
+    rotation_angles_deg = get_rotation_angles_deg(cluster_layout_rotation_count)
     metric_kwargs = metric_kwargs or {}
 
     if os.path.exists(dataset_checkpoint_path) and not force_rerun:
@@ -299,6 +339,8 @@ def run_cluster_plane_phase_a_optional(
             cluster_spacing_list=cluster_spacing_list,
             centroid_x_offsets_m=centroid_x_offsets_m,
             centroid_y_offsets_m=centroid_y_offsets_m,
+            centroid_z_offsets_m=centroid_z_offsets_m,
+            cluster_layout_rotation_count=cluster_layout_rotation_count,
         ):
             dataset = checkpoint["dataset"]
             room_positions = checkpoint["room_positions"]
@@ -313,7 +355,12 @@ def run_cluster_plane_phase_a_optional(
     nominal_centre = np.asarray(room_positions["mic_array_centre"], dtype=float)
     source_positions = room_positions["source_positions"]
     eval_positions = vms.get_room_evaluation_positions(room_positions["ref_mic_pos"], radius=eval_radius)
-    candidate_centroids = generate_centroid_plane_offsets(nominal_centre, centroid_x_offsets_m, centroid_y_offsets_m)
+    candidate_centroids = generate_centroid_plane_offsets(
+        nominal_centre,
+        centroid_x_offsets_m,
+        centroid_y_offsets_m,
+        centroid_z_offsets_m,
+    )
 
     dataset: Dict[str, dict] = {}
     index_by_config: Dict[str, list] = {}
@@ -323,33 +370,43 @@ def run_cluster_plane_phase_a_optional(
         layouts = get_layout_variants_for_cluster_count(int(cluster_count))
         if int(cluster_count) == 1:
             for centroid in candidate_centroids:
-                configs.append({
-                    "cluster_count": 1,
-                    "layout_variant": "point",
-                    "spacing_m": 0.0,
-                    "centroid": centroid,
-                })
+                for rotation_deg in rotation_angles_deg:
+                    configs.append({
+                        "cluster_count": 1,
+                        "layout_variant": "point",
+                        "spacing_m": 0.0,
+                        "centroid": centroid,
+                        "rotation_deg": float(rotation_deg),
+                    })
         else:
             for spacing_m in cluster_spacing_list:
                 for layout_variant in layouts:
                     for centroid in candidate_centroids:
-                        configs.append({
-                            "cluster_count": int(cluster_count),
-                            "layout_variant": layout_variant,
-                            "spacing_m": float(spacing_m),
-                            "centroid": centroid,
-                        })
+                        for rotation_deg in rotation_angles_deg:
+                            configs.append({
+                                "cluster_count": int(cluster_count),
+                                "layout_variant": layout_variant,
+                                "spacing_m": float(spacing_m),
+                                "centroid": centroid,
+                                "rotation_deg": float(rotation_deg),
+                            })
 
     for cfg in tqdm(configs, desc="Cluster plane Phase A configs"):
-        centres = generate_cluster_layout_centres(
+        base_centres = generate_cluster_layout_centres(
             centroid=cfg["centroid"],
             num_centres=cfg["cluster_count"],
             spacing_m=cfg["spacing_m"],
             layout_variant=cfg["layout_variant"],
         )
+        centres = rotate_points_about_nominal_centre(
+            base_centres,
+            nominal_centre=nominal_centre,
+            angle_deg=cfg["rotation_deg"],
+        )
         subarray_positions = build_cluster_tetrahedral_positions(vms, centres, subarray_radius_m)
         centroid_dx = float(cfg["centroid"][0] - nominal_centre[0])
         centroid_dy = float(cfg["centroid"][1] - nominal_centre[1])
+        centroid_dz = float(cfg["centroid"][2] - nominal_centre[2])
 
         for method in method_list:
             config_label = (
@@ -357,6 +414,7 @@ def run_cluster_plane_phase_a_optional(
                 f"num_subarrays={cfg['cluster_count']},mics_per_subarray=4,total_mics={cfg['cluster_count'] * 4},"
                 f"cluster_layout_variant={cfg['layout_variant']},cluster_spacing_m={cfg['spacing_m']},"
                 f"cluster_centroid_x_offset_m={centroid_dx},cluster_centroid_y_offset_m={centroid_dy},"
+                f"cluster_centroid_z_offset_m={centroid_dz},cluster_layout_rotation_deg={cfg['rotation_deg']},"
                 f"fusion_mode={fusion_mode}"
             )
             index_by_config[config_label] = []
@@ -408,6 +466,8 @@ def run_cluster_plane_phase_a_optional(
                     "cluster_spacing_m": float(cfg["spacing_m"]),
                     "cluster_centroid_x_offset_m": centroid_dx,
                     "cluster_centroid_y_offset_m": centroid_dy,
+                    "cluster_centroid_z_offset_m": centroid_dz,
+                    "cluster_layout_rotation_deg": float(cfg["rotation_deg"]),
                     "fusion_mode": fusion_mode,
                     "cluster_centres": centres,
                     "ref_position": ref_position,
@@ -430,6 +490,8 @@ def run_cluster_plane_phase_a_optional(
                 "cluster_spacing_list": list(cluster_spacing_list),
                 "centroid_x_offsets_m": list(centroid_x_offsets_m),
                 "centroid_y_offsets_m": list(centroid_y_offsets_m),
+                "centroid_z_offsets_m": list(centroid_z_offsets_m),
+                "cluster_layout_rotation_count": int(cluster_layout_rotation_count),
                 "methods": list(method_list),
                 "fusion_mode": fusion_mode,
                 "use_reflections": use_reflections,
